@@ -14,6 +14,7 @@ const USER_AGENT =
   "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 const OVERLAY_SELECTOR = "#zmModal.on, .zm.on, .invo.on";
 const INVITE_SELECTOR = ".invo.on";
+const LISTS = ["Teman", "Grup", "Pasangan"];
 
 export async function runStreak(
   webUrl: string,
@@ -33,7 +34,7 @@ export async function runStreak(
   try {
     await page.goto(webUrl, { waitUntil: "domcontentloaded" });
     await openStreakTab(page);
-    return await clickAllTurns(page, label);
+    return await clickAllLists(page, label);
   } catch (e) {
     await saveDebugShot(page, label);
     throw e;
@@ -42,19 +43,34 @@ export async function runStreak(
   }
 }
 
-async function openStreakTab(page: Page) {
+async function openStreakTab(page: Page): Promise<boolean> {
   const tab = page.getByText(config.tabText, { exact: true }).last();
-  await tab.waitFor({ state: "visible", timeout: 20_000 });
 
-  const invite = page.locator(INVITE_SELECTOR).first();
+  const appeared = await tab
+    .waitFor({ state: "visible", timeout: 20_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  if (!appeared) return false;
+
   await page
     .waitForLoadState("networkidle", { timeout: 8_000 })
     .catch(() => {});
+  const invite = page.locator(INVITE_SELECTOR).first();
   await invite
     .waitFor({ state: "hidden", timeout: 20_000 })
     .catch(() =>
       log("overlay", "elemen undangan masih tampil setelah menunggu"),
     );
+
+  const stillThere = await tab
+    .waitFor({ state: "visible", timeout: 5_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  if (!stillThere) return false;
 
   try {
     await tab.click({ timeout: 5_000 });
@@ -63,10 +79,13 @@ async function openStreakTab(page: Page) {
     try {
       await tab.click({ timeout: 5_000 });
     } catch {
-      await tab.evaluate((el) => (el as HTMLElement).click());
+      await tab.evaluate((el) => (el as HTMLElement).click(), undefined, {
+        timeout: 3_000,
+      });
     }
   }
   await sleep(1500);
+  return true;
 }
 
 async function tagTurnButtons(page: Page): Promise<number> {
@@ -113,6 +132,41 @@ async function tagTurnButtons(page: Page): Promise<number> {
     });
     return count;
   }, TURN_PATTERN);
+}
+
+async function clickAllLists(page: Page, label: string): Promise<StreakResult> {
+  const total: StreakResult = { clicked: 0, lit: [], requested: [], failed: 0 };
+
+  for (const name of LISTS) {
+    const filter = page.getByText(name, { exact: true }).first();
+    const found = await filter
+      .waitFor({ state: "visible", timeout: 5_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (!found) {
+      log(label, `filter ${name} tidak ditemukan, dilewati`);
+      continue;
+    }
+
+    await dismissOverlays(page);
+    await safeClick(filter);
+    await sleep(1200);
+    await page.mouse.wheel(0, -3000);
+    await sleep(300);
+    log(label, `memeriksa daftar ${name}`);
+
+    const r = await clickAllTurns(page, label);
+
+    const tag = (n: string) =>
+      name === "Teman" ? n : `${n} (${name.toLowerCase()})`;
+    total.clicked += r.clicked;
+    total.failed += r.failed;
+    total.lit.push(...r.lit.map(tag));
+    total.requested.push(...r.requested.map(tag));
+  }
+  return total;
 }
 
 async function clickAllTurns(page: Page, label: string): Promise<StreakResult> {
