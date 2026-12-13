@@ -12,6 +12,8 @@ const TURN_SELECTOR = '[data-turn-btn="1"]';
 const USER_AGENT =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+const OVERLAY_SELECTOR = "#zmModal.on, .zm.on, .invo.on";
+const INVITE_SELECTOR = ".invo.on";
 
 export async function runStreak(
   webUrl: string,
@@ -43,7 +45,27 @@ export async function runStreak(
 async function openStreakTab(page: Page) {
   const tab = page.getByText(config.tabText, { exact: true }).last();
   await tab.waitFor({ state: "visible", timeout: 20_000 });
-  await tab.click();
+
+  const invite = page.locator(INVITE_SELECTOR).first();
+  await page
+    .waitForLoadState("networkidle", { timeout: 8_000 })
+    .catch(() => {});
+  await invite
+    .waitFor({ state: "hidden", timeout: 20_000 })
+    .catch(() =>
+      log("overlay", "elemen undangan masih tampil setelah menunggu"),
+    );
+
+  try {
+    await tab.click({ timeout: 5_000 });
+  } catch {
+    await invite.evaluate((el) => el.classList.remove("on")).catch(() => {});
+    try {
+      await tab.click({ timeout: 5_000 });
+    } catch {
+      await tab.evaluate((el) => (el as HTMLElement).click());
+    }
+  }
   await sleep(1500);
 }
 
@@ -145,11 +167,16 @@ async function clickAllTurns(page: Page, label: string): Promise<StreakResult> {
 }
 
 async function dismissOverlays(page: Page) {
-  const modal = page.locator("#zmModal.on, .zm.on").first();
-  const isOpen = () => modal.isVisible().catch(() => false);
-  if (!(await isOpen())) return;
+  for (let n = 0; n < 3; n++) {
+    const modal = page.locator(OVERLAY_SELECTOR).first();
+    if (!(await modal.isVisible().catch(() => false))) return;
+    log("overlay", "modal terbuka, mencoba menutup");
+    await closeOverlay(page, modal);
+  }
+}
 
-  log("overlay", "modal terbuka, mencoba menutup");
+async function closeOverlay(page: Page, modal: Locator) {
+  const isOpen = () => modal.isVisible().catch(() => false);
 
   await page.keyboard.press("Escape").catch(() => {});
   await sleep(400);
@@ -158,7 +185,8 @@ async function dismissOverlays(page: Page) {
   const close = modal
     .locator(
       '[class*="close" i], [aria-label*="close" i], [aria-label*="tutup" i], ' +
-        'button:has-text("×"), button:has-text("Tutup"), button:has-text("OK"), button:has-text("Oke")',
+        'button:has-text("×"), button:has-text("Tutup"), button:has-text("OK"), ' +
+        'button:has-text("Oke"), button:has-text("Nanti"), button:has-text("Lewati")',
     )
     .first();
   if (await close.isVisible().catch(() => false)) {
@@ -195,6 +223,5 @@ async function saveDebugShot(page: Page, label: string) {
       path: path.join(dir, `${label}-${Date.now()}.png`),
       fullPage: true,
     });
-  } catch {
-  }
+  } catch {}
 }
