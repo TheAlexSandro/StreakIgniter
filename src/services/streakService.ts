@@ -1,11 +1,11 @@
-import { runStreak } from "../browser/streakPage";
+import { runStreak, type ProgressFn } from "../browser/streakPage";
 import { config } from "../config";
 import { decrypt } from "../helpers/crypto";
 import { errMsg, isAuthError } from "../helpers/errors";
 import { log, logError } from "../helpers/logger";
 import { Semaphore } from "../helpers/semaphore";
 import { escapeHtml } from "../helpers/text";
-import { notify } from "../notifier";
+import { notify, progress } from "../notifier";
 import { store } from "../store";
 import { connectWithSession } from "../telegram/client";
 import { openStreakWebView } from "../telegram/webapp";
@@ -16,13 +16,18 @@ const running = new Set<number>();
 
 export const isRunning = (id: number) => running.has(id);
 
-async function execute(user: UserRecord): Promise<StreakResult> {
+async function execute(
+  user: UserRecord,
+  onProgress?: ProgressFn,
+): Promise<StreakResult> {
+  await onProgress?.("🔐 Menghubungkan akun Telegram...");
   const client = await connectWithSession(decrypt(user.sessionEnc));
   let stop: () => void = () => {};
   try {
+    await onProgress?.("🌐 Membuka aplikasi streak...");
     const wv = await openStreakWebView(client);
     stop = wv.stop;
-    return await runStreak(wv.url, `u${user.id}`);
+    return await runStreak(wv.url, `u${user.id}`, onProgress);
   } finally {
     stop();
     await client.disconnect().catch(() => {});
@@ -74,7 +79,10 @@ export async function runAndNotify(
   running.add(userId);
   try {
     if (opts.manual) await notify(userId, "▶️ Memeriksa streak...");
-    const result = await semaphore.run(() => execute(user));
+    const onProgress: ProgressFn | undefined = opts.manual
+      ? (t) => progress(userId, t)
+      : undefined;
+    const result = await semaphore.run(() => execute(user, onProgress));
     log("run", userId, summarize(result));
     store.update(userId, {
       lastRunAt: Date.now(),

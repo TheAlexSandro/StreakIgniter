@@ -7,6 +7,8 @@ import { log } from "../helpers/logger";
 import { sleep, sleepRandom, waitUntil } from "../helpers/time";
 import type { StreakResult } from "../types";
 
+export type ProgressFn = (html: string) => Promise<void> | void;
+
 const TURN_PATTERN = `^[^\\p{L}\\p{N}]*(?:${config.turnText})[^\\p{L}\\p{N}]*$`;
 const TURN_SELECTOR = '[data-turn-btn="1"]';
 const USER_AGENT =
@@ -19,6 +21,7 @@ const LISTS = ["Teman", "Grup", "Pasangan"];
 export async function runStreak(
   webUrl: string,
   label: string,
+  onProgress?: ProgressFn,
 ): Promise<StreakResult> {
   const browser = await getBrowser();
   const context = await browser.newContext({
@@ -33,8 +36,9 @@ export async function runStreak(
 
   try {
     await page.goto(webUrl, { waitUntil: "domcontentloaded" });
+    await onProgress?.("🌐 Memuat halaman streak...");
     await openStreakTab(page);
-    return await clickAllLists(page, label);
+    return await clickAllLists(page, label, onProgress);
   } catch (e) {
     await saveDebugShot(page, label);
     throw e;
@@ -96,6 +100,13 @@ async function tagTurnButtons(page: Page): Promise<number> {
     const lineCount = (el: HTMLElement) =>
       el.innerText.split("\n").filter((l) => l.trim()).length;
 
+    const isVisible = (el: HTMLElement) => {
+      if (!el.getClientRects().length) return false;
+      if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+      const s = getComputedStyle(el);
+      return s.display !== "none" && s.visibility !== "hidden";
+    };
+
     document.querySelectorAll("[data-turn-btn]").forEach((e) => {
       e.removeAttribute("data-turn-btn");
       e.removeAttribute("data-turn-name");
@@ -104,8 +115,9 @@ async function tagTurnButtons(page: Page): Promise<number> {
 
     let count = 0;
     document.querySelectorAll<HTMLElement>("body *").forEach((el) => {
+      if (!isVisible(el)) return;
       if (!re.test(textOf(el))) return;
-      if (Array.from(el.children).some((c) => re.test(textOf(c)))) return; // ambil yang terdalam
+      if (Array.from(el.children).some((c) => re.test(textOf(c)))) return;
 
       let row: HTMLElement | null = el.parentElement;
       while (row && lineCount(row) < 3) row = row.parentElement;
@@ -134,11 +146,23 @@ async function tagTurnButtons(page: Page): Promise<number> {
   }, TURN_PATTERN);
 }
 
-async function clickAllLists(page: Page, label: string): Promise<StreakResult> {
+async function clickAllLists(
+  page: Page,
+  label: string,
+  onProgress?: ProgressFn,
+): Promise<StreakResult> {
   const total: StreakResult = { clicked: 0, lit: [], requested: [], failed: 0 };
 
-  for (const name of LISTS) {
-    const filter = page.getByText(name, { exact: true }).first();
+  for (let i = 0; i < LISTS.length; i++) {
+    const name = LISTS[i];
+    const head = `📋 Daftar <b>${name}</b> (${i + 1}/${LISTS.length})`;
+    const stats = (lit: number, req: number) =>
+      `${head}\n🔥 Nyala: ${lit} · 📨 Req: ${req}`;
+
+    const filter = page
+      .getByText(name, { exact: true })
+      .filter({ visible: true })
+      .first();
     const found = await filter
       .waitFor({ state: "visible", timeout: 5_000 })
       .then(
@@ -150,6 +174,7 @@ async function clickAllLists(page: Page, label: string): Promise<StreakResult> {
       continue;
     }
 
+    await onProgress?.(stats(total.lit.length, total.requested.length));
     await dismissOverlays(page);
     await safeClick(filter);
     await sleep(1200);
@@ -157,7 +182,14 @@ async function clickAllLists(page: Page, label: string): Promise<StreakResult> {
     await sleep(300);
     log(label, `memeriksa daftar ${name}`);
 
-    const r = await clickAllTurns(page, label);
+    const r = await clickAllTurns(page, label, (cur) =>
+      onProgress?.(
+        stats(
+          total.lit.length + cur.lit.length,
+          total.requested.length + cur.requested.length,
+        ),
+      ),
+    );
 
     const tag = (n: string) =>
       name === "Teman" ? n : `${n} (${name.toLowerCase()})`;
@@ -169,7 +201,11 @@ async function clickAllLists(page: Page, label: string): Promise<StreakResult> {
   return total;
 }
 
-async function clickAllTurns(page: Page, label: string): Promise<StreakResult> {
+async function clickAllTurns(
+  page: Page,
+  label: string,
+  onStep?: (r: StreakResult) => Promise<void> | void,
+): Promise<StreakResult> {
   const result: StreakResult = {
     clicked: 0,
     lit: [],
@@ -213,8 +249,21 @@ async function clickAllTurns(page: Page, label: string): Promise<StreakResult> {
     } else {
       result.failed++;
       skip++;
-      log(label, `klik ${name} tidak berubah`);
+      const info = await btn
+        .evaluate((el) => {
+          const h = el as HTMLElement;
+          const p = h.parentElement;
+          const vis = h.getClientRects().length > 0 ? "tampil" : "tersembunyi";
+          return (
+            `${h.tagName.toLowerCase()}.${h.getAttribute("class")} ${vis} ` +
+            `"${(h.innerText || "").trim().slice(0, 40)}" ` +
+            `<- ${p?.tagName.toLowerCase()}.${p?.getAttribute("class")}`
+          );
+        })
+        .catch(() => "?");
+      log(label, `klik ${name} tidak berubah [${info}]`);
     }
+    await onStep?.(result);
     await sleepRandom(1200, 2500);
   }
   return result;
