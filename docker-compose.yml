@@ -1,0 +1,13 @@
+services:
+  streak:
+    build: .
+    container_name: streak-igniter
+    restart: unless-stopped
+    init: true
+    shm_size: "1gb"
+    env_file: .env
+    environment:
+      HEADLESS: "1"
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data

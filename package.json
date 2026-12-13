@@ -1,0 +1,21 @@
+{
+  "name": "streak-userbot",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "tsx --env-file=.env src/index.ts",
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@grammyjs/runner": "^2.0.3",
+    "grammy": "^1.30.0",
+    "playwright": "^1.48.0",
+    "teleproto": "^1.237.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^7.0.2"
+  }
+}
