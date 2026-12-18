@@ -214,6 +214,7 @@ async function clickAllTurns(
   };
   let skip = 0;
   let idle = 0;
+  let miss = 0;
 
   for (let i = 0; i < 150 && idle < 3; i++) {
     await dismissOverlays(page);
@@ -228,10 +229,29 @@ async function clickAllTurns(
     idle = 0;
 
     const btn = page.locator(TURN_SELECTOR).nth(skip);
-    const name = (await btn.getAttribute("data-turn-name")) ?? "teman";
-    const kind = (await btn.getAttribute("data-turn-kind")) ?? "turn";
+    await btn
+      .evaluate((el) => el.scrollIntoView({ block: "center" }), undefined, {
+        timeout: 2000,
+      })
+      .catch(() => {});
+    await sleep(500);
+    await tagTurnButtons(page);
 
-    await safeClick(btn);
+    const attr = (a: string) =>
+      btn.getAttribute(a, { timeout: 2000 }).catch(() => null);
+    const name = (await attr("data-turn-name")) ?? "teman";
+    const kind = (await attr("data-turn-kind")) ?? "turn";
+
+    if (!(await safeClick(btn))) {
+      log(label, `tombol ${name} hilang sebelum diklik, coba lagi`);
+      if (++miss >= 5) {
+        skip++;
+        miss = 0;
+      }
+      await sleep(1000);
+      continue;
+    }
+    miss = 0;
     result.clicked++;
 
     const ok = await waitUntil(
@@ -306,15 +326,25 @@ async function closeOverlay(page: Page, modal: Locator) {
   await modal.evaluate((el) => el.classList.remove("on")).catch(() => {});
 }
 
-async function safeClick(btn: Locator) {
+async function safeClick(btn: Locator): Promise<boolean> {
   await btn
-    .evaluate((el) => el.scrollIntoView({ block: "center" }))
+    .evaluate((el) => el.scrollIntoView({ block: "center" }), undefined, {
+      timeout: 2000,
+    })
     .catch(() => {});
   await sleep(300);
   try {
     await btn.click({ timeout: 4000 });
+    return true;
   } catch {
-    await btn.evaluate((el) => (el as HTMLElement).click());
+    return btn
+      .evaluate((el) => (el as HTMLElement).click(), undefined, {
+        timeout: 3000,
+      })
+      .then(
+        () => true,
+        () => false,
+      );
   }
 }
 
